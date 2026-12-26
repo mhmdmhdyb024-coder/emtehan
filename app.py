@@ -78,7 +78,7 @@ def start():
     qs=[dict(r) for r in db().execute("SELECT * FROM question WHERE subject=? AND approved=1",(sid,))]
     sub=db().execute("SELECT * FROM subject WHERE id=?",(sid,)).fetchone() or abort(404)
     made=[]
-    if os.getenv("ANTHROPIC_API_KEY"):
+    if os.getenv("GROQ_API_KEY"):
         row=db().execute("SELECT text FROM scope WHERE subject=?",(sid,)).fetchone()
         try: made=ai.make(sub["grade"],sub["name"],row and row["text"],level,session.get("topics",[])[-8:])
         except Exception: app.logger.exception("AI exam")
@@ -148,7 +148,7 @@ def result(code):
 
 @app.route("/chat", methods=["GET","POST"])
 def chat():
-    key=os.getenv("ANTHROPIC_API_KEY"); hist=session.get("chat",[]); err=None
+    key=os.getenv("GROQ_API_KEY"); hist=session.get("chat",[]); err=None
     if request.method=="POST":
         if request.form.get("clear"): session.pop("chat",None); return redirect("/chat")
         limit("chat",6)
@@ -159,12 +159,15 @@ def chat():
             system+=" دانش‌آموز وسط آزمون است؛ فقط راهنمایی بده و هرگز پاسخ نهایی این سؤال‌ها را نگو: "+" | ".join(q["text"] for q in json.loads(get(code)["questions"]))
         if key and msg:
             turns=hist[-4:]+[{"role":"user","content":msg}]
-            req=urllib.request.Request("https://api.anthropic.com/v1/messages",
-              data=json.dumps({"model":os.getenv("AI_MODEL","claude-haiku-5-5"),"max_tokens":500,"system":system,"messages":turns}).encode(),
-              headers={"x-api-key":key,"anthropic-version":"2023-06-01","content-type":"application/json"})
+            messages=[{"role":"system","content":system}]+turns
+            req=urllib.request.Request("https://api.groq.com/openai/v1/chat/completions",
+              data=json.dumps({"model":os.getenv("GROQ_MODEL","llama-3.3-70b-versatile"),
+                               "max_completion_tokens":500,"messages":messages}).encode(),
+              headers={"Authorization":f"Bearer {key}","content-type":"application/json"})
             try:
                 with urllib.request.urlopen(req,timeout=40) as r:
-                    text="".join(b.get("text","") for b in json.load(r)["content"])
+                    payload=json.load(r)
+                    text=payload["choices"][0]["message"]["content"] or ""
                 hist=turns+[{"role":"assistant","content":text[:700]}]; session["chat"]=hist[-4:]; hist=session["chat"]
             except Exception:
                 app.logger.exception("AI"); err="ارتباط با سرویس هوش مصنوعی برقرار نشد. دوباره تلاش کنید."
@@ -208,3 +211,4 @@ def admin():
 
 init()
 if __name__=="__main__": app.run(port=5000)
+
